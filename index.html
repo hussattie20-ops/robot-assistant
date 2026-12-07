@@ -1,0 +1,271 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mon robot</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #030711;
+  min-height: 100vh;
+  overflow: hidden;
+  font-family: Arial, sans-serif;
+  color: #36dfff;
+}
+
+.robot-face {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+
+.eyes {
+  display: flex;
+  gap: 35px;
+}
+
+.eye {
+  width: 100px;
+  height: 145px;
+  border-radius: 48%;
+  background: #16d9ff;
+  box-shadow: 0 0 15px #16d9ff,
+              0 0 40px #008cff,
+              0 0 80px #0066ff;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  animation: blink 5s infinite;
+  transition: height 0.3s;
+}
+
+.pupil {
+  width: 35px;
+  height: 55px;
+  background: #031426;
+  border-radius: 50%;
+  transform: translate(var(--x, 0px), var(--y, 0px));
+  transition: transform 0.15s ease;
+}
+
+@keyframes blink {
+  0%, 45%, 49%, 100% { transform: scaleY(1); }
+  47%, 48% { transform: scaleY(0.08); }
+}
+
+.robot-face.happy .eye {
+  height: 100px;
+}
+
+.robot-face.surprised .eye {
+  height: 170px;
+}
+
+.robot-face.listening .eye {
+  box-shadow: 0 0 25px #16d9ff, 0 0 90px #008cff;
+}
+
+.robot-face.speaking .eye {
+  filter: brightness(1.5);
+}
+
+.status {
+  margin-top: 45px;
+  padding: 0 15px;
+  text-align: center;
+}
+
+.controls {
+  position: fixed;
+  bottom: 35px;
+}
+
+button {
+  background: #062b45;
+  color: #36dfff;
+  border: 1px solid #16d9ff;
+  border-radius: 25px;
+  padding: 15px 22px;
+  cursor: pointer;
+  font-size: 15px;
+  margin: 5px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="robot-face" id="face">
+  <div class="eyes">
+    <div class="eye"><div class="pupil"></div></div>
+    <div class="eye"><div class="pupil"></div></div>
+  </div>
+
+  <div class="status" id="status">
+    Bonjour ! Je suis ton robot.
+  </div>
+
+  <div class="controls">
+    <button onclick="ecouter()" id="micro">
+      🎤 Parler au robot
+    </button>
+    <button onclick="arreter()">
+      ■ Arrêter
+    </button>
+  </div>
+</div>
+
+<script>
+const face = document.getElementById("face");
+const statusText = document.getElementById("status");
+const microButton = document.getElementById("micro");
+const eyes = document.querySelectorAll(".eye");
+
+const Recognition =
+  window.SpeechRecognition ||
+  window.webkitSpeechRecognition;
+
+let recognition = null;
+let isSpeaking = false;
+
+document.addEventListener("pointermove", (event) => {
+  const x = (event.clientX / window.innerWidth - 0.5) * 30;
+  const y = (event.clientY / window.innerHeight - 0.5) * 30;
+
+  eyes.forEach(eye => {
+    const pupil = eye.querySelector(".pupil");
+    pupil.style.setProperty("--x", x + "px");
+    pupil.style.setProperty("--y", y + "px");
+  });
+});
+
+function parler(texte) {
+  speechSynthesis.cancel();
+
+  const message = new SpeechSynthesisUtterance(texte);
+  message.lang = "fr-FR";
+  message.pitch = 1.2;
+
+  const voix = speechSynthesis.getVoices().find(v =>
+    v.lang.toLowerCase().startsWith("fr")
+  );
+
+  if (voix) message.voice = voix;
+
+  message.onstart = () => {
+    isSpeaking = true;
+    face.classList.add("speaking");
+    face.classList.add("happy");
+    statusText.textContent = "Je parle...";
+  };
+
+  message.onend = () => {
+    isSpeaking = false;
+    face.classList.remove("speaking", "happy");
+    statusText.textContent = "Je suis prêt à t'écouter.";
+  };
+
+  speechSynthesis.speak(message);
+}
+
+if (Recognition) {
+  recognition = new Recognition();
+  recognition.lang = "fr-FR";
+  recognition.continuous = false;
+  recognition.interimResults = false;
+
+  recognition.onstart = () => {
+    face.classList.add("listening", "surprised");
+    statusText.textContent = "Je t'écoute...";
+  };
+
+  recognition.onresult = (event) => {
+    const texte = event.results[0][0].transcript;
+    face.classList.remove("listening", "surprised");
+
+    parler("J'ai bien entendu : " + texte);
+  };
+
+  recognition.onerror = (event) => {
+    face.classList.remove("listening", "surprised");
+
+    const erreurs = {
+      "not-allowed": "Microphone refusé. Vérifie les autorisations.",
+      "no-speech": "Je n'ai rien entendu. Réessaie.",
+      "audio-capture": "Je ne trouve pas de microphone.",
+      "network": "Problème de connexion réseau."
+    };
+
+    statusText.textContent =
+      erreurs[event.error] || "Erreur microphone : " + event.error;
+
+    microButton.disabled = false;
+  };
+
+  recognition.onend = () => {
+    face.classList.remove("listening", "surprised");
+    microButton.disabled = false;
+  };
+}
+
+async function ecouter() {
+  if (!recognition) {
+    statusText.textContent =
+      "La reconnaissance vocale n'est pas disponible dans ce navigateur.";
+    return;
+  }
+
+  microButton.disabled = true;
+  statusText.textContent = "Vérification du microphone...";
+
+  try {
+    const flux = await navigator.mediaDevices.getUserMedia({
+      audio: true
+    });
+
+    flux.getTracks().forEach(track => track.stop());
+
+    statusText.textContent = "Je t'écoute...";
+    recognition.start();
+
+  } catch (error) {
+    microButton.disabled = false;
+
+    if (error.name === "NotAllowedError") {
+      statusText.textContent = "Autorise le microphone dans Chrome.";
+    } else if (error.name === "NotFoundError") {
+      statusText.textContent = "Aucun microphone détecté.";
+    } else {
+      statusText.textContent = "Erreur : " + error.message;
+    }
+  }
+}
+
+function arreter() {
+  speechSynthesis.cancel();
+
+  if (recognition) {
+    recognition.abort();
+  }
+
+  isSpeaking = false;
+  face.classList.remove(
+    "listening", "speaking", "happy", "surprised"
+  );
+
+  microButton.disabled = false;
+  statusText.textContent = "Je suis prêt.";
+}
+</script>
+
+</body>
+</html>
