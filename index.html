@@ -7,9 +7,7 @@
 <title>Mon robot</title>
 
 <style>
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
 
 body {
   margin: 0;
@@ -62,19 +60,15 @@ body {
   47%, 48% { transform: scaleY(0.08); }
 }
 
-.robot-face.happy .eye {
-  height: 100px;
-}
-
-.robot-face.surprised .eye {
-  height: 170px;
-}
+.robot-face.happy .eye { height: 100px; }
+.robot-face.surprised .eye { height: 170px; }
 
 .robot-face.listening .eye {
   box-shadow: 0 0 25px #16d9ff, 0 0 90px #008cff;
 }
 
-.robot-face.speaking .eye {
+.robot-face.speaking .eye,
+.robot-face.thinking .eye {
   filter: brightness(1.5);
 }
 
@@ -82,6 +76,7 @@ body {
   margin-top: 45px;
   padding: 0 15px;
   text-align: center;
+  max-width: 450px;
 }
 
 .controls {
@@ -97,7 +92,21 @@ button {
   padding: 15px 22px;
   cursor: pointer;
   font-size: 15px;
-  margin: 5px;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.bridge-frame {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  left: -10px;
+  top: -10px;
+  opacity: 0;
+  border: 0;
 }
 </style>
 </head>
@@ -105,55 +114,238 @@ button {
 <body>
 
 <div class="robot-face" id="face">
+
   <div class="eyes">
     <div class="eye"><div class="pupil"></div></div>
     <div class="eye"><div class="pupil"></div></div>
   </div>
 
   <div class="status" id="status">
-    Bonjour ! Je suis ton robot.
+    Connexion à mon cerveau...
   </div>
 
   <div class="controls">
-    <button onclick="ecouter()" id="micro">
+    <button id="micro" onclick="ecouter()">
       🎤 Parler au robot
     </button>
-    <button onclick="arreter()">
-      ■ Arrêter
-    </button>
+    <button onclick="arreter()">■ Arrêter</button>
   </div>
+
 </div>
 
+<iframe
+  id="bridgeFrame"
+  class="bridge-frame"
+  title="Liaison Google du robot">
+</iframe>
+
 <script>
+const BRIDGE_URL =
+"https://script.google.com/macros/s/AKfycbydG9kGr-KN2oKSpFszqz4J58Pa8mgTJOJ6wLzCGfjB4qaMvzONld5_bCmJn9XouA2B4w/exec";
+
 const face = document.getElementById("face");
 const statusText = document.getElementById("status");
 const microButton = document.getElementById("micro");
+const bridgeFrame = document.getElementById("bridgeFrame");
 const eyes = document.querySelectorAll(".eye");
 
-const Recognition =
-  window.SpeechRecognition ||
-  window.webkitSpeechRecognition;
-
+let bridgeReady = false;
 let recognition = null;
-let isSpeaking = false;
+let isListening = false;
+let isProcessing = false;
+let requestId = 0;
 
-document.addEventListener("pointermove", (event) => {
-  const x = (event.clientX / window.innerWidth - 0.5) * 30;
-  const y = (event.clientY / window.innerHeight - 0.5) * 30;
+
+// MESSAGES ENTRE LE ROBOT ET GOOGLE
+
+window.addEventListener("message", function(event) {
+
+  if (event.source !== bridgeFrame.contentWindow) return;
+
+  const data = event.data;
+
+  if (!data || typeof data !== "object") return;
+
+  if (data.type === "robot-bridge-ready") {
+    bridgeReady = true;
+    status("Mon cerveau est connecté. Parle-moi !");
+    return;
+  }
+
+  if (data.requestId !== requestId) return;
+
+  if (data.type === "robot-response") {
+    isProcessing = false;
+    microButton.disabled = false;
+    face.classList.remove("thinking");
+
+    parler(data.reply);
+  }
+
+  if (data.type === "robot-error") {
+    isProcessing = false;
+    microButton.disabled = false;
+    face.classList.remove("thinking", "listening");
+
+    status("Erreur Gemini : " + data.message);
+  }
+});
+
+
+// CHARGER LA LIAISON GOOGLE
+
+bridgeFrame.src = BRIDGE_URL;
+
+setTimeout(function() {
+  if (!bridgeReady) {
+    status("Google ne répond pas. Vérifie ta connexion et ton compte Google.");
+  }
+}, 15000);
+
+
+// MOUVEMENT DES YEUX
+
+document.addEventListener("pointermove", function(event) {
+
+  const x = (event.clientX / window.innerWidth - 0.5) * 25;
+  const y = (event.clientY / window.innerHeight - 0.5) * 25;
 
   eyes.forEach(eye => {
     const pupil = eye.querySelector(".pupil");
+
     pupil.style.setProperty("--x", x + "px");
     pupil.style.setProperty("--y", y + "px");
   });
 });
 
-function parler(texte) {
+
+// MICROPHONE
+
+const Recognition =
+  window.SpeechRecognition ||
+  window.webkitSpeechRecognition;
+
+if (Recognition) {
+
+  recognition = new Recognition();
+
+  recognition.lang = "fr-FR";
+  recognition.continuous = false;
+  recognition.interimResults = false;
+
+  recognition.onstart = function() {
+    isListening = true;
+    face.classList.add("listening", "surprised");
+    status("Je t'écoute...");
+  };
+
+  recognition.onresult = function(event) {
+
+    const texte = event.results[0][0].transcript.trim();
+
+    isListening = false;
+
+    face.classList.remove("listening", "surprised");
+
+    if (texte) {
+      demanderGemini(texte);
+    }
+  };
+
+  recognition.onerror = function(event) {
+
+    isListening = false;
+    isProcessing = false;
+
+    microButton.disabled = false;
+
+    face.classList.remove("listening", "surprised");
+
+    status("Erreur microphone : " + event.error);
+  };
+
+  recognition.onend = function() {
+
+    isListening = false;
+    face.classList.remove("listening");
+
+    if (!isProcessing) {
+      microButton.disabled = false;
+    }
+  };
+}
+
+
+// DÉMARRER L'ÉCOUTE
+
+function ecouter() {
+
+  if (!bridgeReady) {
+    status("La connexion à Google n'est pas prête.");
+    return;
+  }
+
+  if (!recognition) {
+    status("Microphone non disponible.");
+    return;
+  }
+
+  if (isListening || isProcessing) return;
+
   speechSynthesis.cancel();
 
-  const message = new SpeechSynthesisUtterance(texte);
+  try {
+    microButton.disabled = true;
+    recognition.start();
+  } catch (error) {
+    microButton.disabled = false;
+    status("Impossible de démarrer le microphone.");
+  }
+}
+
+
+// ENVOYER LA QUESTION À GEMINI
+
+function demanderGemini(texte) {
+
+  if (!bridgeReady) {
+    status("Connexion à Gemini indisponible.");
+    microButton.disabled = false;
+    return;
+  }
+
+  isProcessing = true;
+  requestId++;
+
+  face.classList.add("thinking");
+  status("Je réfléchis...");
+
+  bridgeFrame.contentWindow.postMessage({
+
+    type: "robot-question",
+    message: texte,
+    requestId: requestId
+
+  }, "*");
+}
+
+
+// FAIRE PARLER LE ROBOT
+
+function parler(texte) {
+
+  if (!texte) {
+    status("Je n'ai pas reçu de réponse.");
+    return;
+  }
+
+  speechSynthesis.cancel();
+
+  const message = new SpeechSynthesisUtterance(String(texte));
+
   message.lang = "fr-FR";
-  message.pitch = 1.2;
+  message.rate = 1;
+  message.pitch = 1.25;
 
   const voix = speechSynthesis.getVoices().find(v =>
     v.lang.toLowerCase().startsWith("fr")
@@ -161,110 +353,53 @@ function parler(texte) {
 
   if (voix) message.voice = voix;
 
-  message.onstart = () => {
-    isSpeaking = true;
-    face.classList.add("speaking");
-    face.classList.add("happy");
-    statusText.textContent = "Je parle...";
+  message.onstart = function() {
+    face.classList.add("speaking", "happy");
+    status("Je te réponds...");
   };
 
-  message.onend = () => {
-    isSpeaking = false;
+  message.onend = function() {
     face.classList.remove("speaking", "happy");
-    statusText.textContent = "Je suis prêt à t'écouter.";
+    status("Je suis prêt. Tu peux me parler !");
+  };
+
+  message.onerror = function() {
+    face.classList.remove("speaking", "happy");
+    status("Erreur de lecture vocale.");
   };
 
   speechSynthesis.speak(message);
 }
 
-if (Recognition) {
-  recognition = new Recognition();
-  recognition.lang = "fr-FR";
-  recognition.continuous = false;
-  recognition.interimResults = false;
 
-  recognition.onstart = () => {
-    face.classList.add("listening", "surprised");
-    statusText.textContent = "Je t'écoute...";
-  };
-
-  recognition.onresult = (event) => {
-    const texte = event.results[0][0].transcript;
-    face.classList.remove("listening", "surprised");
-
-    demanderGemini(texte);
-  };
-
-  recognition.onerror = (event) => {
-    face.classList.remove("listening", "surprised");
-
-    const erreurs = {
-      "not-allowed": "Microphone refusé. Vérifie les autorisations.",
-      "no-speech": "Je n'ai rien entendu. Réessaie.",
-      "audio-capture": "Je ne trouve pas de microphone.",
-      "network": "Problème de connexion réseau."
-    };
-
-    statusText.textContent =
-      erreurs[event.error] || "Erreur microphone : " + event.error;
-
-    microButton.disabled = false;
-  };
-
-  recognition.onend = () => {
-    face.classList.remove("listening", "surprised");
-    microButton.disabled = false;
-  };
-}
-
-async function ecouter() {
-  if (!recognition) {
-    statusText.textContent =
-      "La reconnaissance vocale n'est pas disponible dans ce navigateur.";
-    return;
-  }
-
-  microButton.disabled = true;
-  statusText.textContent = "Vérification du microphone...";
-
-  try {
-    const flux = await navigator.mediaDevices.getUserMedia({
-      audio: true
-    });
-
-    flux.getTracks().forEach(track => track.stop());
-
-    statusText.textContent = "Je t'écoute...";
-    recognition.start();
-
-  } catch (error) {
-    microButton.disabled = false;
-
-    if (error.name === "NotAllowedError") {
-      statusText.textContent = "Autorise le microphone dans Chrome.";
-    } else if (error.name === "NotFoundError") {
-      statusText.textContent = "Aucun microphone détecté.";
-    } else {
-      statusText.textContent = "Erreur : " + error.message;
-    }
-  }
-}
+// ARRÊTER LE ROBOT
 
 function arreter() {
-  speechSynthesis.cancel();
 
-  if (recognition) {
+  requestId++;
+
+  if (recognition && isListening) {
     recognition.abort();
   }
 
-  isSpeaking = false;
+  speechSynthesis.cancel();
+
+  isListening = false;
+  isProcessing = false;
+
   face.classList.remove(
-    "listening", "speaking", "happy", "surprised"
+    "listening",
+    "thinking",
+    "speaking",
+    "happy",
+    "surprised"
   );
 
   microButton.disabled = false;
-  statusText.textContent = "Je suis prêt.";
+
+  status("Je suis prêt.");
 }
+
 </script>
 
 </body>
