@@ -192,7 +192,7 @@ if (Recognition) {
     const texte = event.results[0][0].transcript;
     face.classList.remove("listening", "surprised");
 
-    parler("J'ai bien entendu : " + texte);
+    demanderGemini(texte);
   };
 
   recognition.onerror = (event) => {
